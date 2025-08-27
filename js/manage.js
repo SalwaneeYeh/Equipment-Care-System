@@ -1,9 +1,13 @@
 // =============================
-// STATE เก็บข้อมูลอุปกรณ์ทั้งหมด
+// GLOBAL VARIABLES AND CONFIG
 // =============================
-const equipmentStore = new Map(); // key: assetId, value: data object
+const AIRTABLE_API_KEY = 'patnYIDyOSWLHVgTy.8942caaaef3fd0275d615e005f8129e528959c1824988b3049748227df5491c2';
+const AIRTABLE_BASE_ID = 'appKmy2mLt3JTImdU'; // แก้ไข Base ID ให้ถูกต้อง (ไม่มีจุดสุดท้าย)
+const AIRTABLE_TABLE_NAME = 'Equipment';
+
+let equipmentStore = new Map(); // key: recordId, value: data object
 let currentDeskElement = null;
-let currentAssetId = null;
+let currentRecordId = null; // เปลี่ยนจาก currentAssetId เป็น recordId
 let highlightedElements = [];
 let dropdownContainer = null;
 
@@ -18,7 +22,7 @@ function calculatePosition(index) {
     const row = Math.floor(index / 8) + 1;
     const positionInRow = (index % 8) + 1;
     let side = '', sidePosition = 0;
-    if (positionInRow <= 4) { side = 'ซ้าย'; sidePosition = positionInRow; } 
+    if (positionInRow <= 4) { side = 'ซ้าย'; sidePosition = positionInRow; }
     else { side = 'ขวา'; sidePosition = positionInRow - 4; }
     return { row, position: positionInRow, side, sidePosition, description: `แถวที่ ${row}, โต๊ะที่ ${positionInRow} (ฝั่ง${side}, ที่ ${sidePosition})` };
 }
@@ -40,14 +44,22 @@ function applyComputerStatusClass(computerEl, status) {
     else computerEl.classList.add('status-missing');
 }
 
+function getAssetIdByIndex(index) {
+    // โค้ดสำหรับคอมพิวเตอร์ทั่วไป
+    return 'PNU-COM-' + (index + 1).toString().padStart(3, '0');
+    // หากมีคอมพิวเตอร์ครู ให้เพิ่มเงื่อนไข
+    // if (index === 0) { return 'PNU-TEACHER-001'; }
+    // return 'PNU-COM-' + (index).toString().padStart(3, '0');
+}
+
 // =============================
 // POPUP
 // =============================
 function showPopup(data, deskElement) {
     currentDeskElement = deskElement;
-    currentAssetId = data.id;
+    currentRecordId = data.id;
 
-    document.getElementById('asset-id').textContent = data.id || '-';
+    document.getElementById('asset-id').textContent = data.asset_id || '-'; // ใช้ asset_id
     document.getElementById('device-name').textContent = data.name || '-';
     document.getElementById('location').textContent = data.location || '-';
 
@@ -68,8 +80,8 @@ function closePopup() {
 }
 
 function editInfo() {
-    const d = equipmentStore.get(currentAssetId);
-    document.getElementById('edit-asset-id').value = d.id || '';
+    const d = equipmentStore.get(currentRecordId);
+    document.getElementById('edit-asset-id').value = d.asset_id || '';
     document.getElementById('edit-device-name').value = d.name || '';
     document.getElementById('edit-location').value = d.location || '';
     document.getElementById('edit-status').value = d.status || 'สมบูรณ์';
@@ -85,109 +97,150 @@ function cancelEdit() {
     document.getElementById('edit-mode').style.display = 'none';
 }
 
-function saveInfo() {
-    const newData = {
-        id: document.getElementById('edit-asset-id').value.trim(),
-        name: document.getElementById('edit-device-name').value.trim(),
-        location: document.getElementById('edit-location').value.trim(),
-        status: document.getElementById('edit-status').value,
-        last: document.getElementById('edit-last-check').value,
-        next: document.getElementById('edit-next-check').value,
+
+// =============================
+// DATABASE OPERATIONS
+// =============================
+async function fetchEquipmentDataFromAirtable() {
+    const url = `https://api.airtable.com/v0/${AIRTABLE_BASE_ID}/${AIRTABLE_TABLE_NAME}`;
+    try {
+        const response = await fetch(url, {
+            method: 'GET',
+            headers: { 'Authorization': `Bearer ${AIRTABLE_API_KEY}` }
+        });
+        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+        const data = await response.json();
+
+        equipmentStore.clear();
+        data.records.forEach(record => {
+            const equipmentData = {
+                id: record.id,
+                asset_id: record.fields.asset_id || '',
+                name: record.fields.name || '',
+                location: record.fields.location || '',
+                status: record.fields.status || '',
+                last: record.fields.last_check || '',
+                next: record.fields.next_check || ''
+            };
+            equipmentStore.set(record.id, equipmentData);
+        });
+        
+        renderDesksFromStore();
+        console.log("Data loaded from Airtable successfully!");
+    } catch (error) {
+        console.error("Failed to fetch data from Airtable:", error);
+        alert("ไม่สามารถโหลดข้อมูลจาก Airtable ได้");
+    }
+}
+
+async function saveInfo() {
+    const asset_id = document.getElementById('edit-asset-id').value.trim();
+    const name = document.getElementById('edit-device-name').value.trim();
+    const location = document.getElementById('edit-location').value.trim();
+    const status = document.getElementById('edit-status').value;
+    const last_check = document.getElementById('edit-last-check').value;
+    const next_check = document.getElementById('edit-next-check').value;
+
+    if (!asset_id) { alert('กรุณาใส่เลขครุภัณฑ์'); return; }
+
+    const dataToSave = {
+        fields: {
+            asset_id: asset_id,
+            name: name,
+            location: location,
+            status: status,
+            last_check: last_check,
+            next_check: next_check,
+        }
     };
 
-    if (!newData.id) { alert('กรุณาใส่เลขครุภัณฑ์'); return; }
-
-    if (newData.id !== currentAssetId) {
-        const old = equipmentStore.get(currentAssetId) || {};
-        equipmentStore.delete(currentAssetId);
-        equipmentStore.set(newData.id, { ...old, ...newData });
-        currentAssetId = newData.id;
+    let url, method;
+    // ตรวจสอบว่าเป็นการสร้างใหม่หรือแก้ไข
+    if (currentRecordId) {
+        url = `https://api.airtable.com/v0/${AIRTABLE_BASE_ID}/${AIRTABLE_TABLE_NAME}/${currentRecordId}`;
+        method = 'PATCH'; // แก้ไขข้อมูลเดิม
     } else {
-        equipmentStore.set(currentAssetId, newData);
+        url = `https://api.airtable.com/v0/${AIRTABLE_BASE_ID}/${AIRTABLE_TABLE_NAME}`;
+        method = 'POST'; // สร้างข้อมูลใหม่
     }
 
-    if (currentDeskElement) {
-        const computer = currentDeskElement.querySelector('.computer');
-        applyComputerStatusClass(computer, newData.status);
+    try {
+        const response = await fetch(url, {
+            method: method,
+            headers: {
+                'Authorization': `Bearer ${AIRTABLE_API_KEY}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(dataToSave)
+        });
 
-        const desk = currentDeskElement.querySelector('.desk');
-        if (desk) desk.setAttribute('data-status', newData.status);
+        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+
+        alert('บันทึกข้อมูลเรียบร้อยแล้ว');
+        closePopup();
+        fetchEquipmentDataFromAirtable(); // โหลดข้อมูลใหม่ทั้งหมด
+    } catch (error) {
+        console.error('Error saving data to Airtable:', error);
+        alert('เกิดข้อผิดพลาดในการบันทึกข้อมูล');
     }
-
-    alert('บันทึกแล้วล่ะ');
-    closePopup();
 }
 
-// =============================
-// DESK INIT
-// =============================
-function addDeskEventListener(deskSet, assetId) {
-    const img = deskSet.querySelector('.computer img');
-    const computer = deskSet.querySelector('.computer');
-    const desk = deskSet.querySelector('.desk');
-
-    const open = () => {
-        const data = equipmentStore.get(assetId);
-        showPopup(data, deskSet);
+async function addDesk() {
+    const nextIndex = getNextDeskIndex();
+    const pos = calculatePosition(nextIndex);
+    const newAssetId = getAssetIdByIndex(nextIndex); // ใช้ฟังก์ชันที่เพิ่มเข้ามา
+    
+    // โค้ดส่วนนี้สำคัญมาก:
+    const dataToSave = {
+        fields: {
+            "asset_id": newAssetId, // กำหนดค่า asset_id ให้ถูกต้อง
+            "name": 'คอมพิวเตอร์',
+            "location": pos.description, // กำหนดค่า location ให้ถูกต้อง
+            "status": 'สมบูรณ์'
+        }
     };
+    
+    const url = `https://api.airtable.com/v0/${AIRTABLE_BASE_ID}/${AIRTABLE_TABLE_NAME}`;
 
-    if (img) img.addEventListener('click', open);
-    if (desk) desk.addEventListener('click', open);
-    if (computer) computer.addEventListener('click', open);
-}
+    try {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${AIRTABLE_API_KEY}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(dataToSave)
+        });
 
-function initExistingDesks() {
-    const teacherDeskWrap = document.querySelector('.teacher-desk');
-    if (teacherDeskWrap) {
-        const assetId = 'PNU-TEACHER-001';
-        const computer = teacherDeskWrap.querySelector('.computer');
-        const statusDesk = teacherDeskWrap.querySelector('.desk');
-        const status = statusDesk ? (statusDesk.getAttribute('data-status') || 'สมบูรณ์') : 'สมบูรณ์';
+        if (!response.ok) {
+            const errorText = await response.text();
+            console.error('Error details:', errorText);
+            throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
+        }
 
-        equipmentStore.set(assetId, { id: assetId, name: 'คอมพิวเตอร์ (ครู)', location: 'โต๊ะครู', status, last: '', next: '' });
-        applyComputerStatusClass(computer, status);
-        addDeskEventListener(teacherDeskWrap, assetId);
+        alert(`เพิ่มโต๊ะใหม่เรียบร้อยแล้ว: ${pos.description}`);
+        fetchEquipmentDataFromAirtable();
+    } catch (error) {
+        console.error('Error adding new desk:', error);
+        alert('เกิดข้อผิดพลาดในการเพิ่มโต๊ะใหม่');
     }
-
-    document.querySelectorAll('.desk-set').forEach((deskSet, idx) => {
-        const indexAttr = parseInt(deskSet.getAttribute('data-index'));
-        const realIndex = Number.isInteger(indexAttr) ? indexAttr : idx;
-        const assetId = getAssetIdByIndex(realIndex);
-
-        const desk = deskSet.querySelector('.desk');
-        const computer = deskSet.querySelector('.computer');
-        const status = desk ? (desk.getAttribute('data-status') || 'สมบูรณ์') : 'สมบูรณ์';
-        const pos = calculatePosition(realIndex);
-
-        equipmentStore.set(assetId, { id: assetId, name: 'คอมพิวเตอร์', location: pos.description, status, last: '', next: '' });
-        applyComputerStatusClass(computer, status);
-        addDeskEventListener(deskSet, assetId);
-    });
 }
 
 // =============================
-// ADD DESK
+// DOM RENDERING
 // =============================
-function getNextDeskIndex() {
-    let maxIndex = -1;
-    document.querySelectorAll('.desk-set').forEach(ds => {
-        const idx = parseInt(ds.getAttribute('data-index'));
-        if (!isNaN(idx)) maxIndex = Math.max(maxIndex, idx);
-    });
-    return maxIndex + 1;
-}
-
-function createDeskSetElement(index) {
+function createDeskSetElement(recordId) {
     const ds = document.createElement('div');
     ds.className = 'desk-set';
-    ds.setAttribute('data-index', index);
+    
+    // ตั้งค่า data-record-id แทน data-index
+    ds.setAttribute('data-record-id', recordId);
 
     const desk = document.createElement('div');
     desk.className = 'desk student-status';
-    desk.setAttribute('data-status', 'สมบูรณ์');
 
     const computer = document.createElement('div');
-    computer.className = 'computer status-complete';
+    computer.className = 'computer';
 
     const img = document.createElement('img');
     img.src = 'images/COM.png';
@@ -200,40 +253,91 @@ function createDeskSetElement(index) {
     return ds;
 }
 
-function addDesk() {
-    const nextIndex = getNextDeskIndex();
-    const pos = calculatePosition(nextIndex);
-    const targetSide = (pos.side === 'ซ้าย') ? document.getElementById('left-side') : document.getElementById('right-side');
+function renderDesksFromStore() {
+    const leftSide = document.getElementById('left-side');
+    const rightSide = document.getElementById('right-side');
+    
+    leftSide.innerHTML = '';
+    rightSide.innerHTML = '';
+    
+    let allRecords = Array.from(equipmentStore.values());
+    
+    // เรียงลำดับข้อมูลตาม asset_id ก่อนแสดงผล
+    allRecords.sort((a, b) => {
+        const aId = a.asset_id;
+        const bId = b.asset_id;
 
-    let targetRow = targetSide.querySelector(`.row:nth-child(${pos.row})`);
-    if (!targetRow) { targetRow = document.createElement('div'); targetRow.className = 'row'; targetSide.appendChild(targetRow); }
+        // แยกเคสของคอมครู
+        if (aId === 'PNU-TEACHER-001') return -1;
+        if (bId === 'PNU-TEACHER-001') return 1;
 
-    if (targetRow.querySelectorAll('.desk-set').length >= 4) {
-        const newRow = document.createElement('div');
-        newRow.className = 'row';
-        targetSide.appendChild(newRow);
-        targetRow = newRow;
-    }
+        // สำหรับคอมนักศึกษา
+        const aNum = parseInt(aId.replace('PNU-COM-', ''));
+        const bNum = parseInt(bId.replace('PNU-COM-', ''));
+        return aNum - bNum;
+    });
 
-    const ds = createDeskSetElement(nextIndex);
-    targetRow.appendChild(ds);
+    // สร้าง element และแบ่งฝั่งซ้าย/ขวา
+    let leftRow = document.createElement('div');
+    leftRow.className = 'row left-row';
+    leftSide.appendChild(leftRow);
+    
+    let rightRow = document.createElement('div');
+    rightRow.className = 'row right-row';
+    rightSide.appendChild(rightRow);
 
-    const assetId = getAssetIdByIndex(nextIndex);
-    equipmentStore.set(assetId, { id: assetId, name: 'คอมพิวเตอร์', location: pos.description, status: 'สมบูรณ์', last: '', next: '' });
-    addDeskEventListener(ds, assetId);
-    alert(`เพิ่มโต๊ะใหม่เรียบร้อยแล้ว: ${pos.description}`);
+    allRecords.forEach((data, index) => {
+        const ds = createDeskSetElement(data.id);
+        const computer = ds.querySelector('.computer');
+        applyComputerStatusClass(computer, data.status);
+        addDeskEventListener(ds, data.id);
+
+        const isLeftSide = (index % 8) < 4;
+        const targetSide = isLeftSide ? leftSide : rightSide;
+        let currentRow = isLeftSide ? leftRow : rightRow;
+        
+        if (currentRow.children.length >= 4) {
+            currentRow = document.createElement('div');
+            currentRow.className = `row ${isLeftSide ? 'left-row' : 'right-row'}`;
+            targetSide.appendChild(currentRow);
+            if (isLeftSide) leftRow = currentRow;
+            else rightRow = currentRow;
+        }
+        currentRow.appendChild(ds);
+    });
+}
+
+
+function addDeskEventListener(deskSet, recordId) {
+    const open = () => {
+        const data = equipmentStore.get(recordId);
+        showPopup(data, deskSet);
+    };
+
+    const img = deskSet.querySelector('.computer img');
+    const computer = deskSet.querySelector('.computer');
+    const desk = deskSet.querySelector('.desk');
+
+    if (img) img.addEventListener('click', open);
+    if (desk) desk.addEventListener('click', open);
+    if (computer) computer.addEventListener('click', open);
+}
+
+function getNextDeskIndex() {
+    let maxIndex = -1;
+    document.querySelectorAll('.desk-set').forEach(ds => {
+        const indexAttr = parseInt(ds.getAttribute('data-index'));
+        if (!isNaN(indexAttr)) maxIndex = Math.max(maxIndex, indexAttr);
+    });
+    return equipmentStore.size;
 }
 
 // =============================
-// SEARCH WITH DROPDOWN
+// SEARCH
 // =============================
 function clearHighlight() {
     highlightedElements.forEach(el => el.classList.remove('search-highlight'));
     highlightedElements = [];
-}
-
-function scrollToFirstHighlighted() {
-    if (highlightedElements.length > 0) highlightedElements[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function closeDropdown() {
@@ -247,39 +351,40 @@ function searchAsset() {
     closeDropdown();
     if (!term) return;
 
-    const matched = [];
-    equipmentStore.forEach((data, key) => {
-        const hay = (data.id + ' ' + (data.name || '') + ' ' + (data.status || '') + ' ' + (data.location || '')).toLowerCase();
-        if (hay.includes(term)) matched.push(key);
+    const matchedRecords = [];
+    equipmentStore.forEach((data) => {
+        const hay = (data.asset_id + ' ' + (data.name || '') + ' ' + (data.status || '') + ' ' + (data.location || '')).toLowerCase();
+        if (hay.includes(term)) matchedRecords.push(data);
     });
 
-    if (matched.length === 0) return;
+    if (matchedRecords.length === 0) return;
 
-    matched.forEach(assetId => {
-        let targetEl = (assetId === 'PNU-TEACHER-001') ?
-            document.querySelector('.teacher-desk .computer') :
-            document.querySelector(`.desk-set[data-index="${parseInt(assetId.replace('PNU-COM-', ''), 10) - 1}"] .computer`);
-        if (targetEl) { targetEl.classList.add('search-highlight'); highlightedElements.push(targetEl); }
+    matchedRecords.forEach(data => {
+        const targetEl = document.querySelector(`[data-record-id="${data.id}"] .computer`);
+        if (targetEl) {
+            targetEl.classList.add('search-highlight');
+            highlightedElements.push(targetEl);
+        }
     });
-    scrollToFirstHighlighted();
 
     const input = document.getElementById('search-input');
     dropdownContainer = document.createElement('div');
     dropdownContainer.className = 'search-dropdown';
-    matched.forEach(key => {
-        const d = equipmentStore.get(key);
+    
+    matchedRecords.forEach(data => {
         const item = document.createElement('div');
         item.className = 'search-item';
-        item.textContent = `${d.id} - ${d.name} (${d.status}, ${d.location})`;
+        item.textContent = `${data.asset_id} - ${data.name} (${data.status}, ${data.location})`;
         item.addEventListener('click', () => {
-            const deskEl = (key === 'PNU-TEACHER-001') ? document.querySelector('.teacher-desk') :
-                document.querySelector(`.desk-set[data-index="${parseInt(key.replace('PNU-COM-', ''), 10) - 1}"]`);
-            showPopup(d, deskEl);
+            const deskEl = document.querySelector(`[data-record-id="${data.id}"]`);
+            showPopup(data, deskEl);
             closeDropdown();
         });
         dropdownContainer.appendChild(item);
     });
+    
     input.parentNode.appendChild(dropdownContainer);
+    if (highlightedElements.length > 0) highlightedElements[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function clearSearch() {
@@ -293,20 +398,19 @@ function clearSearch() {
 // =============================
 function exportEquipmentToCSV() {
     const headers = ['เลขครุภัณฑ์', 'ชื่ออุปกรณ์', 'สถานะ', 'ตรวจล่าสุด', 'ตรวจครั้งถัดไป', 'ตำแหน่ง'];
-    const rows = [headers];
-    const keys = Array.from(equipmentStore.keys()).sort((a,b)=>{
-        if(a==='PNU-TEACHER-001') return -1;
-        if(b==='PNU-TEACHER-001') return 1;
-        return parseInt(a.replace('PNU-COM-',''),10)-parseInt(b.replace('PNU-COM-',''),10);
+    const allRecords = Array.from(equipmentStore.values());
+    
+    allRecords.sort((a,b)=>{
+        if(a.asset_id === 'PNU-TEACHER-001') return -1;
+        if(b.asset_id === 'PNU-TEACHER-001') return 1;
+        const aNum = parseInt(a.asset_id.replace('PNU-COM-', ''), 10);
+        const bNum = parseInt(b.asset_id.replace('PNU-COM-', ''), 10);
+        return aNum - bNum;
     });
-    keys.forEach(key => {
-        const d = equipmentStore.get(key);
-        rows.push([d.id, d.name, d.status, d.last, d.next, d.location]);
-    });
- // เพิ่ม BOM (Byte Order Mark) ที่นี่
-    const BOM = "\uFEFF";
 
-    const csvContent = "data:text/csv;charset=utf-8," + BOM + rows.map(e=>e.join(",")).join("\n");
+    const rows = allRecords.map(d => [d.asset_id, d.name, d.status, d.last, d.next, d.location]);
+    const csvContent = "data:text/csv;charset=utf-8," + "\uFEFF" + [headers, ...rows].map(e=>e.join(",")).join("\n");
+    
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
@@ -320,7 +424,7 @@ function exportEquipmentToCSV() {
 // INITIALIZATION
 // =============================
 document.addEventListener('DOMContentLoaded', () => {
-    initExistingDesks();
+    fetchEquipmentDataFromAirtable();
     document.getElementById('search-input').addEventListener('input', searchAsset);
     document.getElementById('clear-search').addEventListener('click', clearSearch);
     document.getElementById('add-desk').addEventListener('click', addDesk);

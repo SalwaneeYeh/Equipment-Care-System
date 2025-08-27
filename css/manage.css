@@ -74,7 +74,16 @@ body {
 
 .row {
   display: flex;
+  flex-direction: row;
   gap: 15px;
+}
+
+.left-row {
+    flex-direction: row; 
+}
+
+.right-row {
+    flex-direction: row; 
 }
 
 .desk-set {
